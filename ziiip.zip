@@ -1,0 +1,533 @@
+# Create the project structure and files for the "Mafia Azo" web game,
+# then zip it for the user to download.
+
+import os, json, textwrap, zipfile, pathlib, io
+
+root = "/mnt/data/mafia-azo"
+assets = os.path.join(root, "assets")
+os.makedirs(assets, exist_ok=True)
+
+index_html = """<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مافيا Azo</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- خلفية الجزيئات -->
+  <canvas id="bgParticles" aria-hidden="true"></canvas>
+
+  <main id="app">
+    <!-- شاشة البداية -->
+    <section class="screen active" id="homeScreen">
+      <div class="logo-wrap">
+        <div class="logo">MAFIA <span>AZO</span></div>
+        <p class="tagline">لعبة الخداع والاستراتيجية — نسخة المتصفح</p>
+      </div>
+      <div class="cta">
+        <button class="btn primary" id="goSetup">ابدأ الإعداد</button>
+        <button class="btn ghost" id="howTo">طريقة اللعب</button>
+      </div>
+      <footer class="footer">© 2025 Azo — للاستخدام مع الأصدقاء فقط</footer>
+    </section>
+
+    <!-- شاشة الشرح -->
+    <section class="screen" id="howScreen">
+      <h2>طريقة اللعب الأساسية</h2>
+      <div class="rules">
+        <h3>الشخصيات</h3>
+        <ul>
+          <li><strong>مافيا:</strong> هدفه قتل كل المدنيين قبل ما يكتشفوه.</li>
+          <li><strong>محقق:</strong> يحقق كل ليلة في شخص واحد ويعرف إذا كان مافيا أو لا.</li>
+          <li><strong>طبيب:</strong> ينقذ شخص واحد من الموت كل ليلة.</li>
+          <li><strong>مدني:</strong> بدون قدرات خاصة – يحقق ويصوت لكشف المافيا.</li>
+        </ul>
+        <h3>المراحل</h3>
+        <ul>
+          <li><strong>الليل:</strong> المافيا تختار ضحية – الطبيب يختار من ينقذ – المحقق يحقق.</li>
+          <li><strong>النهار:</strong> إعلان من توفي – نقاش وتصويت لإخراج مشتبه.</li>
+          <li><strong>انتهاء اللعبة:</strong> فوز المافيا إذا تساوت/تفوقت على المدنيين، أو فوز القرى إذا تم القضاء على كل المافيا.</li>
+        </ul>
+      </div>
+      <div class="cta">
+        <button class="btn" id="backHome1">رجوع</button>
+      </div>
+    </section>
+
+    <!-- شاشة الإعداد -->
+    <section class="screen" id="setupScreen">
+      <h2>إعداد اللاعبين</h2>
+
+      <div class="counter">
+        <button class="icon-btn" id="decCount" aria-label="إنقاص">−</button>
+        <span id="playerCount" class="count">3</span>
+        <button class="icon-btn" id="incCount" aria-label="زيادة">+</button>
+        <small class="hint">الحد الأدنى 3 — الأقصى 12</small>
+      </div>
+
+      <div id="nameInputs" class="names"></div>
+
+      <div class="roles-summary" id="rolesSummary"></div>
+
+      <div class="cta">
+        <button class="btn" id="backHome2">رجوع</button>
+        <button class="btn primary" id="startDeal">ابدأ توزيع الأدوار</button>
+      </div>
+    </section>
+
+    <!-- شاشة تمرير الجوال وكشف الدور -->
+    <section class="screen" id="dealScreen">
+      <div class="deal-wrap">
+        <h3 id="passText">مرر الجوال إلى: —</h3>
+        <div class="role-card" id="roleCard" aria-live="polite">
+          <div class="role-icon" id="roleIcon" aria-hidden="true"></div>
+          <div class="role-name" id="roleName">—</div>
+          <div class="role-desc" id="roleDesc">—</div>
+        </div>
+        <div class="cta reveal">
+          <button class="btn ghost" id="showRole">عرض الدور</button>
+          <button class="btn next" id="nextPlayer" disabled>التالي</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- شاشة النهار/الليل البسيطة -->
+    <section class="screen" id="playScreen">
+      <div class="phase-toggle">
+        <button class="btn" id="goNight">🌙 إلى الليل</button>
+        <button class="btn" id="goDay">☀️ إلى النهار</button>
+      </div>
+
+      <div class="vote-panel">
+        <h3>التصويت</h3>
+        <div id="voteList" class="vote-list"></div>
+        <div class="cta">
+          <button class="btn primary" id="endDay">إنهاء اليوم (حساب الأصوات)</button>
+        </div>
+        <div class="vote-result" id="voteResult"></div>
+      </div>
+    </section>
+  </main>
+
+  <audio id="sfxClick" preload="auto"></audio>
+  <audio id="sfxSuccess" preload="auto"></audio>
+  <audio id="sfxPhase" preload="auto"></audio>
+
+  <script src="script.js"></script>
+</body>
+</html>
+"""
+
+style_css = """@font-face{
+  font-family:'Cairo';
+  src: local('Cairo'), local('Cairo-Regular');
+  font-display: swap;
+}
+:root{
+  --bg1:#0e0f13;
+  --bg2:#1a1c23;
+  --primary:#ff5a3c;
+  --primary-2:#ffb05a;
+  --text:#f4f4f6;
+  --muted:#b7bcc7;
+  --green:#22c55e;
+  --blue:#3b82f6;
+  --red:#ef4444;
+  --purple:#a855f7;
+  --card:#111318f0;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;
+  color:var(--text);
+  background: radial-gradient(1200px 800px at 10% 10%, #24191b, transparent 70%),
+              radial-gradient(1000px 600px at 90% 90%, #161b24, transparent 70%),
+              linear-gradient(135deg, #15161a, #0d0e11);
+  overflow-x:hidden;
+}
+#bgParticles{
+  position:fixed;inset:0;z-index:0;
+}
+#app{position:relative;z-index:1;}
+
+.screen{
+  display:none;
+  min-height:100vh;
+  padding:28px 18px 40px;
+  opacity:0;
+  transform:translateY(10px);
+  transition:opacity .5s, transform .5s;
+}
+.screen.active{display:block;opacity:1;transform:none}
+.logo-wrap{margin-top:8vh;text-align:center}
+.logo{
+  font-size:48px;font-weight:800;letter-spacing:2px;
+  background:linear-gradient(45deg, var(--primary), var(--primary-2));
+  -webkit-background-clip:text;background-clip:text;color:transparent
+}
+.logo span{filter:drop-shadow(0 6px 12px rgba(255,90,60,.4))}
+.tagline{color:var(--muted);margin:10px 0 30px}
+.footer{opacity:.7;margin-top:40px;font-size:12px;text-align:center}
+
+.btn{
+  border:none;border-radius:14px;padding:12px 18px;
+  font-size:16px;cursor:pointer;transition:transform .15s, box-shadow .3s, background .3s;
+  background:#24262e;color:var(--text);box-shadow:0 8px 18px rgba(0,0,0,.25);
+}
+.btn:hover{transform:translateY(-2px)}
+.btn:active{transform:translateY(0) scale(.98)}
+.btn.primary{background:linear-gradient(135deg,var(--primary),var(--primary-2));color:#0b0b0d}
+.btn.ghost{background:transparent;border:1px solid #3a3f4b}
+.btn.next{background:linear-gradient(135deg,#3b82f6,#a855f7);}
+
+.icon-btn{
+  width:44px;height:44px;border-radius:12px;border:1px solid #3a3f4b;background:#1b1e26;
+  font-size:24px;color:#fff;cursor:pointer;transition:transform .2s;
+}
+.icon-btn:hover{transform:scale(1.08)}
+
+.counter{display:flex;align-items:center;gap:12px;justify-content:center;margin:8px 0 14px}
+.count{font-size:22px;font-weight:700}
+.hint{display:block;text-align:center;color:var(--muted)}
+
+.names{max-width:720px;margin:10px auto 24px;display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.names input{
+  background:#1a1c23;border-radius:12px;border:1px solid #2b2f3a;color:#fff;
+  padding:10px 12px;outline:none;transition:box-shadow .3s,border .3s;
+}
+.names input:focus{border-color:var(--primary);box-shadow:0 0 0 4px rgba(255,90,60,.15)}
+
+.roles-summary{max-width:720px;margin:0 auto 16px;color:var(--muted);text-align:center}
+
+.deal-wrap{max-width:720px;margin:0 auto;text-align:center}
+.role-card{
+  width:100%;
+  margin:18px auto 8px;padding:18px;border-radius:18px;background:var(--card);
+  border:1px solid #2b2f3a;box-shadow:0 10px 30px rgba(0,0,0,.35);
+  position:relative;transform:translateY(120%);opacity:0;transition:transform .6s cubic-bezier(.22,.9,.3,1),opacity .6s;
+}
+.role-card.show{transform:translateY(0);opacity:1}
+.role-icon{font-size:56px;height:60px;margin-bottom:10px;display:grid;place-items:center}
+.role-name{font-size:22px;font-weight:800;margin-bottom:6px}
+.role-desc{opacity:.9}
+
+.reveal{display:flex;justify-content:center;gap:10px;margin-top:8px}
+
+.phase-toggle{display:flex;justify-content:center;gap:10px;margin:10px 0 16px}
+.vote-panel{max-width:720px;margin:0 auto;background:#14161b;border:1px solid #2b2f3a;border-radius:16px;padding:14px}
+.vote-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:10px 0}
+.vote-card{
+  background:#1a1c23;border:1px solid #2b2f3a;border-radius:12px;padding:10px;display:flex;justify-content:space-between;align-items:center;
+  transition:transform .2s, box-shadow .2s;
+}
+.vote-card:hover{transform:translateY(-2px);box-shadow:0 10px 20px rgba(0,0,0,.25)}
+.vote-card .votes{font-weight:700}
+
+body.night{
+  background: radial-gradient(1000px 600px at 20% 20%, #0a0d15, transparent 70%),
+              radial-gradient(900px 600px at 85% 80%, #0d0a13, transparent 70%),
+              linear-gradient(135deg, #05060a, #0b0c11);
+}
+body.day{
+  background: radial-gradient(1000px 600px at 20% 20%, #223045, transparent 70%),
+              radial-gradient(900px 600px at 85% 80%, #402b2b, transparent 70%),
+              linear-gradient(135deg, #2a1a1a, #263247);
+}
+
+/* نبض للعناصر المهمة */
+.pulse{animation:pulse 1.2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,90,60,.45)}70%{box-shadow:0 0 0 16px rgba(255,90,60,0)}100%{box-shadow:0 0 0 0 rgba(255,90,60,0)}}
+
+/* أيقونات متحركة بسيطة */
+.icon-spin{animation:spin 2.5s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.icon-bounce{animation:bounce 1.2s infinite}
+@keyframes bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}"""
+
+script_js = r"""// ===== إعداد الحالة العامة =====
+const $ = s => document.querySelector(s);
+const $$ = s => document.querySelectorAll(s);
+
+const screens = {
+  home: $('#homeScreen'),
+  how: $('#howScreen'),
+  setup: $('#setupScreen'),
+  deal: $('#dealScreen'),
+  play: $('#playScreen'),
+};
+
+let playerCount = 3;
+let players = [];
+let roles = [];
+let currentIdx = 0;
+let votes = {}; // name -> count
+
+// أصوات (بدون ملفات — توليد عبر WebAudio أو نغمات قصيرة)
+const clickAudio = $('#sfxClick');
+const successAudio = $('#sfxSuccess');
+const phaseAudio = $('#sfxPhase');
+
+function tone(el, freq=600, time=0.08, type='sine'){
+  // يولّد موجة قصيرة ويضعها في العنصر Audio على شكل Blob
+  const ctx = new (window.AudioContext||window.webkitAudioContext)();
+  const o = ctx.createOscillator();
+  const g = ctx.createGain();
+  o.type = type;
+  o.frequency.value = freq;
+  o.connect(g); g.connect(ctx.destination);
+  const t = ctx.currentTime;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(0.3, t+0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t+time);
+  o.start(t);
+  o.stop(t+time);
+}
+
+function playClick(){ tone(clickAudio, 520, .06, 'triangle'); }
+function playSuccess(){ tone(successAudio, 880, .12, 'sine'); }
+function playPhase(){ tone(phaseAudio, 180, .2, 'sawtooth'); }
+
+// ===== تنقل الشاشات =====
+function go(screen){
+  Object.values(screens).forEach(sc => sc.classList.remove('active'));
+  screens[screen].classList.add('active');
+  playClick();
+}
+$('#goSetup').onclick = ()=> go('setup');
+$('#howTo').onclick = ()=> go('how');
+$('#backHome1').onclick = ()=> go('home');
+$('#backHome2').onclick = ()=> go('home');
+
+// ===== عدّاد اللاعبين وحقول الأسماء =====
+const playerCountEl = $('#playerCount');
+const nameInputsEl = $('#nameInputs');
+const rolesSummaryEl = $('#rolesSummary');
+
+function renderNameInputs(){
+  nameInputsEl.innerHTML = '';
+  for(let i=0;i<playerCount;i++){
+    const input = document.createElement('input');
+    input.placeholder = `اسم اللاعب ${i+1}`;
+    input.id = `p${i}`;
+    input.maxLength = 18;
+    nameInputsEl.appendChild(input);
+  }
+  renderRolesSummary();
+}
+function renderRolesSummary(){
+  const base = [];
+  base.push('مافيا 1');
+  if (playerCount >= 5) base.push('محقق 1');
+  if (playerCount >= 6) base.push('طبيب 1');
+  const civ = playerCount - base.length;
+  rolesSummaryEl.textContent = `سيتوزع تلقائياً: ${base.join('، ')}، ومدني ${civ}`;
+}
+function inc(){ if(playerCount<12){ playerCount++; playerCountEl.textContent = playerCount; renderNameInputs();} playClick(); }
+function dec(){ if(playerCount>3){ playerCount--; playerCountEl.textContent = playerCount; renderNameInputs();} playClick(); }
+$('#incCount').onclick = inc;
+$('#decCount').onclick = dec;
+renderNameInputs();
+
+// ===== توزيع الأدوار =====
+$('#startDeal').onclick = () => {
+  // جمع الأسماء
+  players = [];
+  for(let i=0;i<playerCount;i++){
+    const val = ($('#p'+i).value || `لاعب ${i+1}`).trim();
+    players.push(val);
+  }
+
+  // بناء الأدوار
+  roles = [];
+  roles.push('مافيا');
+  if (playerCount >= 5) roles.push('محقق');
+  if (playerCount >= 6) roles.push('طبيب');
+  while (roles.length < playerCount) roles.push('مدني');
+
+  // خلط
+  for(let i=roles.length-1;i>0;i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [roles[i], roles[j]] = [roles[j], roles[i]];
+  }
+
+  currentIdx = 0;
+  prepareDealView();
+  go('deal');
+};
+
+function iconFor(role){
+  if(role==='مافيا') return '🕶️';
+  if(role==='محقق') return '🔍';
+  if(role==='طبيب') return '💉';
+  return '🧑🏻';
+}
+function descFor(role){
+  if(role==='مافيا') return 'هدفك القضاء على جميع المدنيين. تحرك بحذر.';
+  if(role==='محقق') return 'تحقق كل ليلة من شخص لمعرفة إن كان مافيا.';
+  if(role==='طبيب') return 'اختر شخصاً واحداً لإنقاذه كل ليلة.';
+  return 'شارك بالنقاش وحاول كشف المافيا.';
+}
+
+const passText = $('#passText');
+const roleCard = $('#roleCard');
+const roleIcon = $('#roleIcon');
+const roleName = $('#roleName');
+const roleDesc = $('#roleDesc');
+const btnShowRole = $('#showRole');
+const btnNext = $('#nextPlayer');
+
+function prepareDealView(){
+  passText.textContent = `مرر الجوال إلى: ${players[currentIdx]}`;
+  roleCard.classList.remove('show');
+  roleIcon.innerHTML = '';
+  roleName.textContent = '—';
+  roleDesc.textContent = '—';
+  btnNext.disabled = true;
+  btnShowRole.disabled = false;
+  btnShowRole.classList.add('pulse');
+}
+
+btnShowRole.onclick = () => {
+  const r = roles[currentIdx];
+  roleIcon.textContent = iconFor(r);
+  roleName.textContent = `دورك: ${r}`;
+  roleDesc.textContent = descFor(r);
+  roleCard.classList.add('show');
+  btnShowRole.disabled = true;
+  btnShowRole.classList.remove('pulse');
+  btnNext.disabled = false;
+  playSuccess();
+};
+btnNext.onclick = () => {
+  currentIdx++;
+  if(currentIdx < players.length){
+    prepareDealView();
+  }else{
+    // تأهيل شاشة اللعب
+    initVoting();
+    go('play');
+  }
+  playClick();
+};
+
+// ===== شاشة النهار/الليل + التصويت =====
+$('#goNight').onclick = () => { document.body.classList.add('night'); document.body.classList.remove('day'); playPhase(); };
+$('#goDay').onclick   = () => { document.body.classList.add('day'); document.body.classList.remove('night'); playPhase(); };
+
+const voteList = $('#voteList');
+const voteResult = $('#voteResult');
+
+function initVoting(){
+  voteList.innerHTML = '';
+  votes = {};
+  players.forEach(name => votes[name]=0);
+  players.forEach(name => {
+    const card = document.createElement('div');
+    card.className = 'vote-card';
+    card.innerHTML = `<span>${name}</span> <span class="votes" id="v_${cssId(name)}">0</span>`;
+    card.onclick = () => {
+      votes[name]++;
+      $('#v_'+cssId(name)).textContent = votes[name];
+      playClick();
+    };
+    voteList.appendChild(card);
+  });
+  voteResult.textContent = '';
+}
+
+$('#endDay').onclick = () => {
+  let max = -1, leaders = [];
+  for(const [name, cnt] of Object.entries(votes)){
+    if(cnt > max){ max = cnt; leaders = [name]; }
+    else if (cnt === max){ leaders.push(name); }
+  }
+  if(max<=0){ voteResult.textContent = 'لا يوجد تصويت كافٍ.'; return; }
+  if(leaders.length===1){
+    voteResult.textContent = `📢 أكثر من صُوّت ضده: ${leaders[0]} (${max} صوت)`;
+  }else{
+    voteResult.textContent = `🤝 تعادل بين: ${leaders.join('، ')} (${max} أصوات)`;
+  }
+  playSuccess();
+};
+
+function cssId(s){ return s.replace(/\s+/g,'_').replace(/[^\w\-]/g,''); }
+
+// ===== خلفية الجزيئات =====
+const canvas = document.getElementById('bgParticles');
+const ctx = canvas.getContext('2d');
+let W,H, parts = [];
+function resize(){
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+function spawn(n=60){
+  parts = [];
+  for(let i=0;i<n;i++){
+    parts.push({
+      x: Math.random()*W,
+      y: Math.random()*H,
+      r: Math.random()*2+0.5,
+      vx: (Math.random()*2-1)*0.3,
+      vy: (Math.random()*2-1)*0.3,
+      a: Math.random()*0.6 + 0.2
+    });
+  }
+}
+spawn(70);
+
+function tick(){
+  ctx.clearRect(0,0,W,H);
+  for(const p of parts){
+    p.x += p.vx; p.y += p.vy;
+    if(p.x<0||p.x>W) p.vx*=-1;
+    if(p.y<0||p.y>H) p.vy*=-1;
+
+    ctx.globalAlpha = p.a;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI*2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  }
+  // خطوط ربط قريبة
+  ctx.globalAlpha = .08;
+  ctx.beginPath();
+  for(let i=0;i<parts.length;i++){
+    for(let j=i+1;j<parts.length;j++){
+      const a = parts[i], b = parts[j];
+      const dx = a.x-b.x, dy = a.y-b.y;
+      const d2 = dx*dx + dy*dy;
+      if(d2 < 140*140){
+        ctx.moveTo(a.x,a.y);
+        ctx.lineTo(b.x,b.y);
+      }
+    }
+  }
+  ctx.strokeStyle = '#ffffff';
+  ctx.stroke();
+  requestAnimationFrame(tick);
+}
+tick();
+"""
+
+with open(os.path.join(root, "index.html"), "w", encoding="utf-8") as f:
+    f.write(index_html)
+
+with open(os.path.join(root, "style.css"), "w", encoding="utf-8") as f:
+    f.write(style_css)
+
+with open(os.path.join(root, "script.js"), "w", encoding="utf-8") as f:
+    f.write(script_js)
+
+# Zip the folder
+zip_path = "/mnt/data/mafia-azo.zip"
+with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+    for path in pathlib.Path(root).rglob("*"):
+        z.write(path, path.relative_to(root).as_posix())
+
+zip_path
